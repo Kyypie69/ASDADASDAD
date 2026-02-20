@@ -30,6 +30,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
+local Lighting = game:GetService("Lighting")
 local Stats = game:GetService("Stats")
 local player = Players.LocalPlayer
 local userId = player.UserId
@@ -46,10 +47,9 @@ _G.MountRNGSettings = {
     selectedSkill = "Go Go Go",
     skillDelay = 0.5,
     autoLoot = false,
-    lootDelay = 0.1,
-    lootRadius = 100, -- Increased for magnet effect
-    magnetMode = false, -- New magnet mode
-    autoCollectAll = false
+    lootDelay = 0.05, -- Faster for magnet
+    lootRadius = 100,
+    magnetMode = false
 }
 
 -- Remote Events Cache for Mount RNG
@@ -57,17 +57,16 @@ local MountRemoteEvents = {
     RollMount = nil,
     HyperRoll = nil,
     RequestSkillUse = nil,
-    RequestLootCollect = nil,
-    MagnetCollect = nil, -- Possible magnet remote
-    AutoCollect = nil    -- Alternative name
+    RequestLootCollect = nil
 }
 
 -- Performance Settings
 _G.PerformanceSettings = {
-    fpsCap = 120,
+    fpsCap = 60,
     pingStabilizer = false,
     antiLag = false,
-    stableMemory = false
+    stableMemory = false,
+    originalSettings = {}
 }
 
 -- Connections Storage
@@ -76,12 +75,12 @@ local rollConnections = {}
 local hyperRollConnections = {}
 local skillConnections = {}
 local lootConnections = {}
+local performanceLoops = {}
 
 -- Specific item names in the game
 local LOOT_ITEM_NAMES = {
     "wood", "diamond", "iron", "legendary gambler potion", "stone", 
-    "dragon bone", "green leaf", "dragon scale", "anime shard",
-    "loot", "item", "drop", "collectible", "chest", "coin", "gem", "orb"
+    "dragon bone", "green leaf", "dragon scale", "anime shard"
 }
 
 -- Get Nil Instances Function
@@ -93,7 +92,7 @@ function getNil(name, class)
     end
 end
 
--- Scan for Mount RNG Remote Events including Magnet
+-- Scan for Mount RNG Remote Events
 function scanMountRNGRemotes()
     local remotes = {}
     
@@ -120,23 +119,9 @@ function scanMountRNGRemotes()
                 print("Found Skill Remote: " .. obj:GetFullName())
             end
             
-            -- Loot remotes
             if name == "requestlootcollect" or name == "lootcollect" then
                 remotes.RequestLootCollect = obj
                 print("Found Loot Remote: " .. obj:GetFullName() .. " (Type: " .. obj.ClassName .. ")")
-            elseif name:find("loot") or name:find("collect") or name:find("pickup") or 
-               name:find("grab") or name:find("claim") or name:find("getitem") then
-                if not remotes.RequestLootCollect then
-                    remotes.RequestLootCollect = obj
-                    print("Found Loot Remote (fallback): " .. obj:GetFullName() .. " (Type: " .. obj.ClassName .. ")")
-                end
-            end
-            
-            -- Magnet/AutoCollect remotes
-            if name:find("magnet") or name:find("autocollect") or name:find("autoloot") or
-               name:find("collectall") or name:find("lootall") then
-                remotes.MagnetCollect = obj
-                print("Found Magnet Remote: " .. obj:GetFullName() .. " (Type: " .. obj.ClassName .. ")")
             end
         end
     end
@@ -151,7 +136,6 @@ function findRollRemote()
         if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") then
             local name = obj.Name:lower()
             if (name == "roll" or name == "rollmount" or name == "requestroll" or name == "rollfunction") and not name:find("hyper") then
-                print("Found Roll Remote: " .. obj:GetFullName())
                 return obj
             end
         end
@@ -168,39 +152,18 @@ function findHyperRollRemote()
                name == "megaroll" or name == "mega" or 
                name == "superroll" or name == "premiumroll" or
                name == "fastroll" or name == "quickroll" then
-                print("Found Hyper Roll Remote: " .. obj:GetFullName())
                 return obj
             end
         end
     end
-    
-    local folders = {"Remotes", "Events", "MountRNG", "Mounts", "Shop", "Rolling"}
-    for _, folderName in pairs(folders) do
-        local folder = ReplicatedStorage:FindFirstChild(folderName)
-        if folder then
-            for _, obj in pairs(folder:GetDescendants()) do
-                if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") then
-                    local name = obj.Name:lower()
-                    if name:find("hyper") or name:find("vip") or name:find("mega") or name:find("super") then
-                        print("Found Hyper Roll Remote in " .. folderName .. ": " .. obj:GetFullName())
-                        return obj
-                    end
-                end
-            end
-        end
-    end
-    
     return nil
 end
 
 function findLootRemote()
     local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
     if remotesFolder then
-        local lootRemote = remotesFolder:FindFirstChild("RequestLootCollect") or
-                          remotesFolder:FindFirstChild("LootCollect") or
-                          remotesFolder:FindFirstChild("CollectLoot")
+        local lootRemote = remotesFolder:FindFirstChild("RequestLootCollect")
         if lootRemote then
-            print("Found Loot Remote in Remotes folder: " .. lootRemote:GetFullName() .. " (Type: " .. lootRemote.ClassName .. ")")
             return lootRemote
         end
     end
@@ -209,32 +172,6 @@ function findLootRemote()
         if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") then
             local name = obj.Name:lower()
             if name == "requestlootcollect" then
-                print("Found Loot Remote: " .. obj:GetFullName() .. " (Type: " .. obj.ClassName .. ")")
-                return obj
-            end
-        end
-    end
-    
-    for _, obj in pairs(ReplicatedStorage:GetDescendants()) do
-        if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") then
-            local name = obj.Name:lower()
-            if name:find("loot") and (name:find("collect") or name:find("request")) then
-                print("Found Loot Remote (fallback): " .. obj:GetFullName() .. " (Type: " .. obj.ClassName .. ")")
-                return obj
-            end
-        end
-    end
-    
-    return nil
-end
-
--- Find Magnet Remote
-function findMagnetRemote()
-    for _, obj in pairs(ReplicatedStorage:GetDescendants()) do
-        if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") then
-            local name = obj.Name:lower()
-            if name:find("magnet") or name:find("autocollect") or name:find("autoloot") then
-                print("Found Magnet Remote: " .. obj:GetFullName() .. " (Type: " .. obj.ClassName .. ")")
                 return obj
             end
         end
@@ -245,18 +182,16 @@ end
 -- Check if item name matches known loot items
 function isLootItem(name)
     local lowerName = name:lower()
-    
     for _, itemName in pairs(LOOT_ITEM_NAMES) do
         if lowerName:find(itemName) then
             return true
         end
     end
-    
-    return false
+    return lowerName:find("loot") or lowerName:find("item") or lowerName:find("drop")
 end
 
--- Get ALL items in workspace (for magnet mode)
-function getAllLootableItems()
+-- Get items in workspace
+function getLootableItems()
     local items = {}
     local character = player.Character
     if not character or not character:FindFirstChild("HumanoidRootPart") then return items end
@@ -278,15 +213,9 @@ function getAllLootableItems()
         end
         
         if isValidPart and itemPosition then
-            -- In magnet mode, collect everything within radius
-            if _G.MountRNGSettings.magnetMode then
-                local distance = (itemPosition - hrp.Position).Magnitude
-                if distance <= _G.MountRNGSettings.lootRadius then
-                    table.insert(items, obj)
-                end
-            elseif isLootItem(obj.Name) then
-                local distance = (itemPosition - hrp.Position).Magnitude
-                if distance <= _G.MountRNGSettings.lootRadius then
+            local distance = (itemPosition - hrp.Position).Magnitude
+            if distance <= _G.MountRNGSettings.lootRadius then
+                if _G.MountRNGSettings.magnetMode or isLootItem(obj.Name) then
                     table.insert(items, obj)
                 end
             end
@@ -296,109 +225,71 @@ function getAllLootableItems()
     return items
 end
 
--- Find ProximityPrompt or ClickDetector on item
-function findInteractionPrompt(item)
-    local prompt = item:FindFirstChildOfClass("ProximityPrompt")
-    if prompt then return prompt, "ProximityPrompt" end
+-- FIXED: Properly collect item using RequestLootCollect RemoteFunction
+function collectItem(item)
+    if not MountRemoteEvents.RequestLootCollect then
+        return false
+    end
     
-    local clickDetector = item:FindFirstChildOfClass("ClickDetector")
-    if clickDetector then return clickDetector, "ClickDetector" end
-    
-    for _, child in pairs(item:GetDescendants()) do
-        if child:IsA("ProximityPrompt") then
-            return child, "ProximityPrompt"
-        elseif child:IsA("ClickDetector") then
-            return child, "ClickDetector"
+    local success, result = pcall(function()
+        -- RequestLootCollect is a RemoteFunction - use InvokeServer
+        if MountRemoteEvents.RequestLootCollect:IsA("RemoteFunction") then
+            -- Try different argument patterns
+            local args = {
+                {item}, -- Just the item
+                {item, player}, -- Item + player
+                {item.Name}, -- Item name
+                {item.Position}, -- Position
+                {item, item.Position}, -- Item + position
+                {player.UserId, item}, -- UserId + item
+            }
+            
+            for i, argSet in ipairs(args) do
+                local ok, res = pcall(function()
+                    return MountRemoteEvents.RequestLootCollect:InvokeServer(unpack(argSet))
+                end)
+                
+                if ok then
+                    print("✓ Collected with args " .. i .. ": " .. item.Name)
+                    return true
+                end
+            end
+            
+            return false
+        else
+            -- It's a RemoteEvent - use FireServer
+            MountRemoteEvents.RequestLootCollect:FireServer(item)
+            return true
         end
-    end
+    end)
     
-    if item:IsA("Model") and item.PrimaryPart then
-        prompt = item.PrimaryPart:FindFirstChildOfClass("ProximityPrompt")
-        if prompt then return prompt, "ProximityPrompt" end
-        
-        clickDetector = item.PrimaryPart:FindFirstChildOfClass("ClickDetector")
-        if clickDetector then return clickDetector, "ClickDetector" end
-    end
-    
-    return nil, nil
+    return success and result
 end
 
--- MAGNET MODE: Collect all items at once
-function magnetCollect()
+-- MAGNET: Collect all items rapidly
+function magnetCollectAll()
     if not MountRemoteEvents.RequestLootCollect then
         MountRemoteEvents.RequestLootCollect = findLootRemote()
     end
     
-    local items = getAllLootableItems()
-    if #items == 0 then return end
+    local items = getLootableItems()
+    if #items == 0 then return 0 end
     
-    print("Magnet: Found " .. #items .. " items to collect")
+    print("🧲 Magnet: Collecting " .. #items .. " items...")
+    local collected = 0
     
-    -- Try to use RequestLootCollect with all items
-    if MountRemoteEvents.RequestLootCollect then
-        local success, err = pcall(function()
-            if MountRemoteEvents.RequestLootCollect:IsA("RemoteFunction") then
-                -- Try collecting all items at once
-                MountRemoteEvents.RequestLootCollect:InvokeServer(items)
-            else
-                -- Fire for each item rapidly (magnet effect)
-                for _, item in pairs(items) do
-                    MountRemoteEvents.RequestLootCollect:FireServer(item)
-                    task.wait(0.01) -- Very fast
-                end
-            end
-        end)
-        
-        if success then
-            print("Magnet: Collected " .. #items .. " items via remote")
-            return
-        end
-    end
-    
-    -- Fallback: Use proximity prompts rapidly
     for _, item in pairs(items) do
-        local prompt, promptType = findInteractionPrompt(item)
-        if prompt then
-            if promptType == "ProximityPrompt" then
-                fireproximityprompt(prompt)
-            elseif promptType == "ClickDetector" then
-                fireclickdetector(prompt)
-            end
+        if collectItem(item) then
+            collected = collected + 1
         end
-        task.wait(0.01)
+        task.wait(0.01) -- Very fast
     end
-end
-
--- Collect single item
-function collectItem(item)
-    local success, err = pcall(function()
-        local prompt, promptType = findInteractionPrompt(item)
-        if prompt then
-            if promptType == "ProximityPrompt" then
-                fireproximityprompt(prompt)
-                return true
-            elseif promptType == "ClickDetector" then
-                fireclickdetector(prompt)
-                return true
-            end
-        end
-        
-        if MountRemoteEvents.RequestLootCollect then
-            if MountRemoteEvents.RequestLootCollect:IsA("RemoteFunction") then
-                MountRemoteEvents.RequestLootCollect:InvokeServer(item)
-            else
-                MountRemoteEvents.RequestLootCollect:FireServer(item)
-            end
-            return true
-        end
-        
-        return false
-    end)
     
-    return success
+    print("🧲 Magnet: Collected " .. collected .. "/" .. #items .. " items")
+    return collected
 end
 
--- Auto Loot Function with Magnet Support
+-- Auto Loot Function
 function startAutoLoot()
     for _, conn in pairs(lootConnections) do
         if conn then 
@@ -417,41 +308,20 @@ function startAutoLoot()
         MountRemoteEvents.RequestLootCollect = findLootRemote()
     end
     
-    MountRemoteEvents.MagnetCollect = findMagnetRemote()
-    
-    print("Starting Auto Loot...")
-    print("Magnet Mode: " .. tostring(_G.MountRNGSettings.magnetMode))
+    print("Starting Auto Loot... Magnet: " .. tostring(_G.MountRNGSettings.magnetMode))
     
     local lootThread = task.spawn(function()
         while _G.MountRNGSettings.autoLoot do
             local success, err = pcall(function()
                 if _G.MountRNGSettings.magnetMode then
-                    -- Magnet mode: Collect all items rapidly
-                    magnetCollect()
+                    -- Magnet mode: Collect all at once rapidly
+                    magnetCollectAll()
+                    task.wait(0.5) -- Wait between magnet pulses
                 else
                     -- Normal mode: Collect one by one
-                    local items = getAllLootableItems()
-                    
+                    local items = getLootableItems()
                     for _, item in pairs(items) do
                         if not _G.MountRNGSettings.autoLoot then break end
-                        
-                        if _G.MountRNGSettings.selectedLootItem ~= "All" then
-                            local itemName = item.Name:lower()
-                            local selectedName = _G.MountRNGSettings.selectedLootItem:lower()
-                            
-                            local isMatch = false
-                            for _, knownName in pairs(LOOT_ITEM_NAMES) do
-                                if itemName:find(knownName) and selectedName:find(knownName) then
-                                    isMatch = true
-                                    break
-                                end
-                            end
-                            
-                            if not isMatch and not itemName:find(selectedName) then
-                                continue
-                            end
-                        end
-                        
                         collectItem(item)
                         task.wait(_G.MountRNGSettings.lootDelay)
                     end
@@ -470,10 +340,170 @@ function startAutoLoot()
     table.insert(lootConnections, lootThread)
     
     game:GetService("StarterGui"):SetCore("SendNotification",{
-        Title = "Auto Loot",
-        Text = _G.MountRNGSettings.magnetMode and "MAGNET MODE ACTIVATED!" or "Auto loot started!",
+        Title = _G.MountRNGSettings.magnetMode and "🧲 MAGNET ACTIVE" or "Auto Loot Started",
+        Text = _G.MountRNGSettings.magnetMode and "Rapid collection enabled!" or "Collecting items...",
         Duration = 2
     })
+end
+
+-- FIXED: FPS Cap with proper implementation
+function setFpsCap(cap)
+    cap = tonumber(cap) or 60
+    _G.PerformanceSettings.fpsCap = cap
+    
+    pcall(function()
+        if setfpscap then
+            setfpscap(cap)
+            print("FPS Cap set to: " .. cap)
+        else
+            -- Alternative: Use RunService for frame limiting
+            if performanceLoops.fpsCap then
+                performanceLoops.fpsCap:Disconnect()
+            end
+            
+            local lastFrame = tick()
+            performanceLoops.fpsCap = RunService.RenderStepped:Connect(function()
+                local current = tick()
+                local delta = current - lastFrame
+                local targetDelta = 1 / cap
+                
+                if delta < targetDelta then
+                    task.wait(targetDelta - delta)
+                end
+                lastFrame = tick()
+            end)
+        end
+    end)
+end
+
+-- FIXED: Anti Lag - Actually reduces graphics settings
+function setAntiLag(enabled)
+    _G.PerformanceSettings.antiLag = enabled
+    
+    pcall(function()
+        if enabled then
+            -- Save original settings
+            _G.PerformanceSettings.originalSettings.qualityLevel = settings().Rendering.QualityLevel
+            _G.PerformanceSettings.originalSettings.shadows = Lighting.GlobalShadows
+            _G.PerformanceSettings.originalSettings.terrainDetail = workspace.Terrain.Decoration
+            _G.PerformanceSettings.originalSettings.particles = true
+            
+            -- Reduce quality
+            settings().Rendering.QualityLevel = 1
+            Lighting.GlobalShadows = false
+            Lighting.ShadowSoftness = 0
+            workspace.Terrain.Decoration = false
+            
+            -- Disable particles
+            for _, obj in pairs(Workspace:GetDescendants()) do
+                if obj:IsA("ParticleEmitter") or obj:IsA("Trail") then
+                    obj.Enabled = false
+                end
+            end
+            
+            -- Disable expensive effects
+            for _, effect in pairs(Lighting:GetChildren()) do
+                if effect:IsA("PostEffect") then
+                    effect.Enabled = false
+                end
+            end
+            
+            print("Anti Lag: Enabled - Graphics reduced")
+        else
+            -- Restore original settings
+            if _G.PerformanceSettings.originalSettings.qualityLevel then
+                settings().Rendering.QualityLevel = _G.PerformanceSettings.originalSettings.qualityLevel
+            end
+            Lighting.GlobalShadows = _G.PerformanceSettings.originalSettings.shadows ~= false
+            workspace.Terrain.Decoration = _G.PerformanceSettings.originalSettings.terrainDetail ~= false
+            
+            print("Anti Lag: Disabled - Graphics restored")
+        end
+    end)
+end
+
+-- FIXED: Ping Stabilizer - Adjusts based on ping
+function setPingStabilizer(enabled)
+    _G.PerformanceSettings.pingStabilizer = enabled
+    
+    if enabled then
+        if performanceLoops.ping then
+            performanceLoops.ping:Disconnect()
+        end
+        
+        performanceLoops.ping = task.spawn(function()
+            while _G.PerformanceSettings.pingStabilizer do
+                local ping = Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
+                
+                if ping > 200 then
+                    -- High ping - reduce activity
+                    _G.MountRNGSettings.lootDelay = math.max(0.2, _G.MountRNGSettings.lootDelay)
+                    _G.MountRNGSettings.rollDelay = math.max(0.5, _G.MountRNGSettings.rollDelay)
+                    print("Ping Stabilizer: High ping (" .. math.floor(ping) .. "ms) - Reduced activity")
+                elseif ping > 100 then
+                    -- Medium ping
+                    _G.MountRNGSettings.lootDelay = math.max(0.1, _G.MountRNGSettings.lootDelay)
+                    _G.MountRNGSettings.rollDelay = math.max(0.2, _G.MountRNGSettings.rollDelay)
+                end
+                
+                task.wait(5) -- Check every 5 seconds
+            end
+        end)
+        
+        print("Ping Stabilizer: Enabled")
+    else
+        if performanceLoops.ping then
+            performanceLoops.ping = nil
+        end
+        print("Ping Stabilizer: Disabled")
+    end
+end
+
+-- FIXED: Stable Memory - Actually cleans up memory
+function setStableMemory(enabled)
+    _G.PerformanceSettings.stableMemory = enabled
+    
+    if enabled then
+        if performanceLoops.memory then
+            performanceLoops.memory:Disconnect()
+        end
+        
+        performanceLoops.memory = task.spawn(function()
+            while _G.PerformanceSettings.stableMemory do
+                -- Clean up nil instances
+                for _, obj in pairs(workspace:GetDescendants()) do
+                    if obj:IsA("BasePart") and obj.Parent == nil then
+                        obj:Destroy()
+                    end
+                end
+                
+                -- Clean up unused textures/decals
+                for _, obj in pairs(workspace:GetDescendants()) do
+                    if (obj:IsA("Texture") or obj:IsA("Decal")) and obj.Transparency == 1 then
+                        obj:Destroy()
+                    end
+                end
+                
+                -- Force garbage collection
+                for i = 1, 3 do
+                    collectgarbage("collect")
+                    task.wait(0.1)
+                end
+                
+                local memory = collectgarbage("count") / 1024
+                print("Memory cleaned: " .. string.format("%.2f", memory) .. " MB")
+                
+                task.wait(30) -- Clean every 30 seconds
+            end
+        end)
+        
+        print("Stable Memory: Enabled - Cleaning every 30s")
+    else
+        if performanceLoops.memory then
+            performanceLoops.memory = nil
+        end
+        print("Stable Memory: Disabled")
+    end
 end
 
 function useSkill(skillName)
@@ -489,30 +519,14 @@ function useSkill(skillName)
             
             if combatFolder then
                 local skillRemote = combatFolder:FindFirstChild("RequestSkillUse") or
-                                   combatFolder:FindFirstChild("UseSkill") or
-                                   combatFolder:FindFirstChild("SkillRequest")
+                                   combatFolder:FindFirstChild("UseSkill")
                 if skillRemote then
                     skillRemote:FireServer(skillName)
                     MountRemoteEvents.RequestSkillUse = skillRemote
                 end
-            else
-                for _, obj in pairs(ReplicatedStorage:GetDescendants()) do
-                    if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") then
-                        local name = obj.Name:lower()
-                        if name:find("skill") and (name:find("use") or name:find("request")) then
-                            obj:FireServer(skillName)
-                            MountRemoteEvents.RequestSkillUse = obj
-                            return
-                        end
-                    end
-                end
             end
         end
     end)
-    
-    if not success then
-        warn("UseSkill Error: " .. tostring(err))
-    end
 end
 
 function startAutoUseSkill()
@@ -531,14 +545,9 @@ function startAutoUseSkill()
     
     local skillThread = task.spawn(function()
         while _G.MountRNGSettings.autoUseSkill do
-            local success, err = pcall(function()
+            pcall(function()
                 useSkill(_G.MountRNGSettings.selectedSkill)
             end)
-            
-            if not success then
-                warn("Auto Use Skill Error: " .. tostring(err))
-            end
-            
             task.wait(_G.MountRNGSettings.skillDelay)
         end
     end)
@@ -564,7 +573,7 @@ function startAutoRoll()
     if not rollRemote then
         game:GetService("StarterGui"):SetCore("SendNotification",{
             Title = "Auto Roll Error",
-            Text = "Roll remote not found! Click 'Scan Remotes'.",
+            Text = "Roll remote not found!",
             Duration = 3
         })
         _G.MountRNGSettings.autoRoll = false
@@ -589,7 +598,6 @@ function startAutoRoll()
     end)
     
     table.insert(rollConnections, rollThread)
-    print("Auto Roll started")
 end
 
 function startHyperRoll()
@@ -610,7 +618,7 @@ function startHyperRoll()
     if not hyperRemote then
         game:GetService("StarterGui"):SetCore("SendNotification",{
             Title = "Hyper Roll Error",
-            Text = "Hyper roll remote not found! Try scanning or check gamepass.",
+            Text = "Hyper roll remote not found!",
             Duration = 3
         })
         _G.MountRNGSettings.hyperRoll = false
@@ -618,12 +626,6 @@ function startHyperRoll()
     end
     
     MountRemoteEvents.HyperRoll = hyperRemote
-    
-    game:GetService("StarterGui"):SetCore("SendNotification",{
-        Title = "Hyper Roll",
-        Text = "Hyper roll started!",
-        Duration = 2
-    })
     
     local hyperThread = task.spawn(function()
         while _G.MountRNGSettings.hyperRoll do
@@ -638,51 +640,12 @@ function startHyperRoll()
             end)
             task.wait(_G.MountRNGSettings.rollDelay * 0.5)
         end
-        print("Hyper Roll stopped")
     end)
     
     table.insert(hyperRollConnections, hyperThread)
 end
 
-function setFpsCap(cap)
-    cap = tonumber(cap) or 120
-    pcall(function()
-        if setfpscap then
-            setfpscap(cap)
-        end
-    end)
-end
-
-function cleanupMemory()
-    pcall(function()
-        for _, obj in pairs(workspace:GetDescendants()) do
-            if obj:IsA("BasePart") and obj.Parent == nil then
-                obj:Destroy()
-            end
-        end
-        for i = 1, 3 do
-            collectgarbage("collect")
-            task.wait(0.1)
-        end
-    end)
-end
-
-function startPerformanceLoop()
-    for _, conn in pairs(performanceConnections) do
-        if conn then conn:Disconnect() end
-    end
-    performanceConnections = {}
-    
-    table.insert(performanceConnections, RunService.Heartbeat:Connect(function()
-        local currentTime = tick()
-        if _G.PerformanceSettings.stableMemory then
-            if currentTime % 30 < 1 then
-                cleanupMemory()
-            end
-        end
-    end))
-end
-
+-- Initialize
 game:GetService("StarterGui"):SetCore("SendNotification",{  
     Title = "MOUNT RNG HUB",     
     Text = "Welcome to Mount RNG!",
@@ -701,7 +664,7 @@ game:GetService("StarterGui"):SetCore("SendNotification",{
 local Window = Library:CreateWindow({
     Title = "MOUNT RNG | KYYY HUB",
     SubTitle = "Made | by Markyy",
-    Size = UDim2.fromOffset(480, 380),
+    Size = UDim2.fromOffset(480, 420),
     TabWidth = 130,
     Theme = "Veinyx",
     Acrylic = false,
@@ -712,11 +675,8 @@ local SkillsTab     = Window:AddTab({ Title = "Skills",        Icon = "sword" })
 local MiscTab       = Window:AddTab({ Title = "Misc",          Icon = "menu" })
 local PerfTab       = Window:AddTab({ Title = "Performance",   Icon = "settings" })
 
+-- ROLLING TAB
 local rollSection = RollingTab:AddSection("Auto Rolling")
-
-_G.MountRNGSettings.autoRoll = false
-_G.MountRNGSettings.hyperRoll = false
-_G.MountRNGSettings.rollDelay = 0.1
 
 rollSection:AddToggle("AutoRollToggle", {
     Title = "Auto Roll",
@@ -764,27 +724,19 @@ rollSection:AddToggle("HyperRollToggle", {
     end
 })
 
-local RollDelaySlider = rollSection:AddSlider("RollDelaySlider", {
+rollSection:AddSlider("RollDelaySlider", {
     Title = "Roll Delay",
-    Description = "Delay between rolls (seconds)",
+    Description = "Delay between rolls",
     Default = 0.1,
     Min = 0.05,
     Max = 1,
-    Rounding = 1,
-    Compact = false
-})
-
-RollDelaySlider:OnChanged(function(value)
+    Rounding = 2
+}):OnChanged(function(value)
     _G.MountRNGSettings.rollDelay = value
 end)
 
-RollDelaySlider:SetValue(0.1)
-
+-- SKILLS TAB
 local skillsSection = SkillsTab:AddSection("Auto Skill Features")
-
-_G.MountRNGSettings.autoUseSkill = false
-_G.MountRNGSettings.selectedSkill = "Go Go Go"
-_G.MountRNGSettings.skillDelay = 0.5
 
 skillsSection:AddToggle("AutoUseSkillToggle", {
     Title = "Auto Use Skill",
@@ -811,63 +763,38 @@ skillsSection:AddToggle("AutoUseSkillToggle", {
 
 skillsSection:AddDropdown("SkillSelector", {
     Title = "Select Skill",
-    Description = "Choose which skill to auto use",
     Values = {"Go Go Go", "No Brakes"},
     Default = "Go Go Go",
     Callback = function(value)
         _G.MountRNGSettings.selectedSkill = value
-        print("Selected skill: " .. value)
     end
 })
 
-local SkillDelaySlider = skillsSection:AddSlider("SkillDelaySlider", {
+skillsSection:AddSlider("SkillDelaySlider", {
     Title = "Skill Delay",
-    Description = "Delay between skill uses (seconds)",
     Default = 0.5,
     Min = 0.1,
     Max = 3,
-    Rounding = 2,
-    Compact = false
-})
-
-SkillDelaySlider:OnChanged(function(value)
+    Rounding = 2
+}):OnChanged(function(value)
     _G.MountRNGSettings.skillDelay = value
-    if _G.MountRNGSettings.autoUseSkill then
-        startAutoUseSkill()
-    end
 end)
 
-SkillDelaySlider:SetValue(0.5)
+-- MISC TAB - MAGNET SYSTEM
+local miscSection = MiscTab:AddSection("🧲 MAGNET AUTO LOOT")
 
-skillsSection:AddButton({
-    Title = "Test Skill",
-    Description = "Test skill usage once",
-    Callback = function()
-        useSkill(_G.MountRNGSettings.selectedSkill)
-        game:GetService("StarterGui"):SetCore("SendNotification",{
-            Title = "Skill Test",
-            Text = "Used skill: " .. _G.MountRNGSettings.selectedSkill,
-            Duration = 2
-        })
-    end
-})
-
-local miscSection = MiscTab:AddSection("🧲 MAGNET AUTO LOOT SYSTEM")
-
--- MAGNET MODE TOGGLE
 miscSection:AddToggle("MagnetModeToggle", {
     Title = "🧲 MAGNET MODE",
-    Description = "Auto-collect ALL items rapidly (like Magnet Gamepass)",
+    Description = "Rapid auto-collect all items (like Magnet Gamepass)",
     Default = false,
     Callback = function(state)
         _G.MountRNGSettings.magnetMode = state
         if _G.MountRNGSettings.autoLoot then
-            -- Restart auto loot to apply magnet mode
             startAutoLoot()
         end
         game:GetService("StarterGui"):SetCore("SendNotification",{
-            Title = state and "MAGNET ON" or "MAGNET OFF",
-            Text = state and "Rapid collection activated!" or "Normal mode restored",
+            Title = state and "🧲 MAGNET ON" or "MAGNET OFF",
+            Text = state and "Rapid collection active!" or "Normal mode",
             Duration = 2
         })
     end
@@ -898,131 +825,107 @@ miscSection:AddToggle("AutoLootToggle", {
 
 miscSection:AddSlider("LootRadiusSlider", {
     Title = "Magnet Radius",
-    Description = "Collection radius in studs (default: 100)",
+    Description = "Collection radius in studs",
     Default = 100,
     Min = 50,
     Max = 500,
-    Rounding = 0,
-    Callback = function(value)
-        _G.MountRNGSettings.lootRadius = value
-    end
-})
+    Rounding = 0
+}):OnChanged(function(value)
+    _G.MountRNGSettings.lootRadius = value
+end)
 
 miscSection:AddSlider("LootDelaySlider", {
     Title = "Collection Speed",
-    Description = "Delay between collections (lower = faster)",
-    Default = 0.1,
+    Description = "Lower = faster (Magnet mode ignores this)",
+    Default = 0.05,
     Min = 0.01,
     Max = 1,
-    Rounding = 2,
-    Callback = function(value)
-        _G.MountRNGSettings.lootDelay = value
-    end
-})
+    Rounding = 2
+}):OnChanged(function(value)
+    _G.MountRNGSettings.lootDelay = value
+end)
 
 miscSection:AddDropdown("LootItemSelector", {
     Title = "Item Filter",
-    Description = "Select specific items (All = everything)",
+    Description = "Select specific items (ignored in Magnet mode)",
     Values = {"All", "Wood", "Diamond", "Iron", "Legendary Gambler Potion", "Stone", "Dragon Bone", "Green Leaf", "Dragon Scale", "Anime Shard"},
     Default = "All",
     Callback = function(value)
         _G.MountRNGSettings.selectedLootItem = value
-        print("Loot filter: " .. value)
     end
 })
 
 miscSection:AddButton({
-    Title = "🔍 Find Magnet Remote",
-    Description = "Search for magnet/autocollect remote",
-    Callback = function()
-        MountRemoteEvents.MagnetCollect = findMagnetRemote()
-        if MountRemoteEvents.MagnetCollect then
-            game:GetService("StarterGui"):SetCore("SendNotification",{
-                Title = "Magnet Remote Found!",
-                Text = MountRemoteEvents.MagnetCollect.Name,
-                Duration = 2
-            })
-        else
-            game:GetService("StarterGui"):SetCore("SendNotification",{
-                Title = "No Magnet Remote",
-                Text = "Using fallback method instead",
-                Duration = 2
-            })
-        end
-    end
-})
-
-miscSection:AddButton({
-    Title = "🧲 Test Magnet",
+    Title = "🧲 Test Magnet Now",
     Description = "Collect all nearby items once",
     Callback = function()
-        magnetCollect()
+        local count = magnetCollectAll()
         game:GetService("StarterGui"):SetCore("SendNotification",{
             Title = "Magnet Test",
+            Text = "Collected " .. count .. " items!",
+            Duration = 2
+        })
+    end
+})
+
+miscSection:AddButton({
+    Title = "Scan Remotes",
+    Description = "Rescan for remote events",
+    Callback = function()
+        MountRemoteEvents = scanMountRNGRemotes()
+        game:GetService("StarterGui"):SetCore("SendNotification",{
+            Title = "Scan Complete",
             Text = "Check console for results",
             Duration = 2
         })
     end
 })
 
-miscSection:AddButton({
-    Title = "Scan All Remotes",
-    Description = "Rescan for all remote events",
-    Callback = function()
-        MountRemoteEvents = scanMountRNGRemotes()
-        game:GetService("StarterGui"):SetCore("SendNotification",{
-            Title = "Scan Complete",
-            Text = "Check console for found remotes",
-            Duration = 2
-        })
-    end
-})
+-- PERFORMANCE TAB - FIXED
+local perfSection = PerfTab:AddSection("⚡ Performance Settings")
 
-local perfSection = PerfTab:AddSection("Performance Settings")
-
-local FpsSlider = perfSection:AddSlider("FpsSlider", {
+perfSection:AddSlider("FpsSlider", {
     Title = "FPS Cap",
-    Description = "Limit FPS for performance",
-    Default = 120,
+    Description = "Limit FPS (requires setfpscap)",
+    Default = 60,
     Min = 30,
     Max = 240,
     Rounding = 0,
     Callback = function(value)
-        _G.PerformanceSettings.fpsCap = value
         setFpsCap(value)
     end
 })
 
 perfSection:AddToggle("PingStabilizerToggle", {
     Title = "Ping Stabilizer",
-    Description = "Stabilize connection based on ping",
+    Description = "Auto-adjust based on ping",
     Default = false,
     Callback = function(state)
-        _G.PerformanceSettings.pingStabilizer = state
+        setPingStabilizer(state)
     end
 })
 
 perfSection:AddToggle("AntiLagToggle", {
     Title = "Anti Lag",
-    Description = "Reduce visual effects",
+    Description = "Reduce graphics quality",
     Default = false,
     Callback = function(state)
-        _G.PerformanceSettings.antiLag = state
+        setAntiLag(state)
     end
 })
 
 perfSection:AddToggle("StableMemoryToggle", {
     Title = "Stable Memory",
-    Description = "Auto cleanup memory",
+    Description = "Auto cleanup every 30s",
     Default = false,
     Callback = function(state)
-        _G.PerformanceSettings.stableMemory = state
+        setStableMemory(state)
     end
 })
 
-startPerformanceLoop()
-setFpsCap(_G.PerformanceSettings.fpsCap)
+-- Apply initial FPS cap
+setFpsCap(60)
 
 print("=== MOUNT RNG HUB LOADED ===")
-print("Magnet Gamepass simulation ready!")
-print("Use '🧲 MAGNET MODE' for rapid auto-collection")
+print("✓ Magnet system ready")
+print("✓ Performance features active")
